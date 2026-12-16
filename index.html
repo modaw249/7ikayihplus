@@ -71,22 +71,36 @@ form{display:grid;gap:10px}.btn{padding:12px 16px;border-radius:13px;background:
 </form>
 <div class="head"><h2>الحلقات</h2><span id="total"></span></div>
 <div id="list"></div>
-<p class="hint">التغييرات محفوظة على هذا الجهاز فقط. عشان تظهر لكل الزوار: اضغط «تصدير نسخة النشر» وارفع الملف الناتج على موقعك.</p>
-<button class="btn primary" id="export" style="width:100%">تصدير نسخة النشر</button>
+<p class="hint" id="status" role="status"></p>
+<button type="button" class="btn primary" id="retry" style="width:100%" hidden>إعادة محاولة النشر</button>
+<div class="head"><h2>ربط GitHub</h2></div>
+<form id="gh"><input id="token" type="password" dir="ltr" autocomplete="off" placeholder="github_pat_..." aria-label="مفتاح GitHub"><div class="row"><button class="btn primary">ربط</button><button type="button" class="btn" id="unlink">فصل هذا الجهاز</button></div></form>
+<p class="hint">المفتاح يتحفظ على جهازك فقط. ما ترسله لأي شخص، وما تربط من جهاز غيرك.</p>
 </dialog>
 <div id="toast" role="status"></div>
-<script type="application/json" id="published">{"ver":0,"videos":[]}</script>
 <script>
-const pristine="<!doctype html>\n"+document.documentElement.outerHTML;
 const $=id=>document.getElementById(id);
 const KEY="hikaya_shنو_v1_videos",cats=["التاريخ","السودان","العلوم","الفلسفة","متنوع"];
-let videos=[],active="الكل",editing=null,ver=0;
+let videos=[],active="الكل",editing=null,queue=Promise.resolve(),syncing;
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 function thumb(id){const i=el("img");i.src="https://i.ytimg.com/vi/"+encodeURIComponent(id)+"/hqdefault.jpg";i.alt="";i.loading="lazy";return i}
 function parseId(raw){const s=raw.trim(),ok=x=>/^[\w-]{11}$/.test(x||"")?x:"";if(ok(s))return s;try{const u=new URL(/^https?:/.test(s)?s:"https://"+s),h=u.hostname.replace(/^(www|m)\./,"");if(h==="youtu.be")return ok(u.pathname.split("/")[1]);if(h!=="youtube.com")return"";return ok(u.searchParams.get("v"))||ok((u.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)/)||[])[1])}catch(e){return""}}
 let toastTimer;function toast(m){const t=$("toast");($("admin").open?$("admin"):document.body).appendChild(t);t.textContent=m;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2400)}
-function load(){const p=JSON.parse($("published").textContent);ver=p.ver;videos=p.videos;try{const s=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(s)&&+(localStorage.getItem(KEY+"_ver")||0)>=p.ver)videos=s}catch(e){}videos=videos.filter(v=>v&&v.id)}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(videos));localStorage.setItem(KEY+"_ver",ver);return true}catch(e){toast("تعذّر الحفظ على هذا الجهاز");return false}}
+const API="https://api.github.com/repos/modaw249/7ikayihplus/contents/videos.json";
+const get=k=>{try{return localStorage.getItem(KEY+k)}catch(e){return null}},put=(k,v)=>{try{v===null?localStorage.removeItem(KEY+k):localStorage.setItem(KEY+k,v);return true}catch(e){return false}};
+const clean=a=>(Array.isArray(a)?a:[]).filter(v=>v&&/^[\w-]{11}$/.test(v.id)&&v.title);
+function gh(opt={}){return fetch(API+(opt.method?"":"?t="+Date.now()),{...opt,cache:"no-store",headers:{Authorization:"Bearer "+get("_token"),Accept:"application/vnd.github+json"}})}
+const decode=c=>JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(c.replace(/\s/g,"")),x=>x.charCodeAt(0))));
+const encode=o=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o,null,1))));
+function load(){try{videos=clean(JSON.parse(get("")))}catch(e){videos=[]}}
+function cache(){return put("",JSON.stringify(videos))}
+async function sync(){if(get("_dirty"))return;try{if(get("_token")){const r=await gh();if(r.ok){const f=await r.json();videos=clean(decode(f.content));put("_sha",f.sha);cache()}else if(r.status===404)put("_sha",null)}else{const r=await fetch("videos.json?t="+Date.now(),{cache:"no-store"});if(r.ok){videos=clean(await r.json());cache()}}}catch(e){}render()}
+function status(t){const linked=get("_token"),dirty=get("_dirty");$("status").textContent=t||(!linked?"GitHub غير مربوط: التغييرات على هذا الجهاز فقط.":dirty?"في تغييرات لسه ما اتنشرت.":"مربوط. أي تغيير بيتنشر تلقائياً.");$("retry").hidden=!(linked&&dirty&&!t)}
+function publish(){queue=queue.then(async()=>{if(!get("_token")||!get("_dirty"))return;status("جاري النشر...");const sent=JSON.stringify(videos),sha=get("_sha");try{const r=await gh({method:"PUT",body:JSON.stringify({message:"تحديث الحلقات",content:encode(JSON.parse(sent)),...(sha?{sha}:{})})});if(!r.ok)throw r.status;put("_sha",(await r.json()).content.sha);if(sent===JSON.stringify(videos))put("_dirty",null);status();toast("اتنشر! بيظهر للزوار خلال دقيقة أو دقيقتين")}catch(e){status();toast(e===401||e===403||e===404?"المفتاح غير صحيح أو ما عنده صلاحية الكتابة":e===409||e===422?"القائمة اتغيرت من مكان تاني. اضغط «ربط» بالمفتاح من جديد":"تعذّر النشر. تأكد من الإنترنت")}});return queue}
+function save(){const ok=cache();put("_dirty",1);status();publish();return ok}
+$("gh").onsubmit=async e=>{e.preventDefault();const t=$("token").value.trim();if(!t)return toast("الصق المفتاح أولاً");put("_token",t);status("جاري الربط...");try{const r=await gh();if(r.ok){const f=await r.json(),remote=clean(decode(f.content));videos=get("_dirty")?[...videos,...remote.filter(x=>!videos.some(v=>v.id===x.id))]:remote;put("_sha",f.sha)}else if(r.status===404)put("_sha",null);else throw r.status}catch(x){put("_token",null);status();return toast("ما قدرنا نربط. راجع المفتاح والإنترنت")}$("token").value="";resetForm();cache();put("_dirty",1);renderList();render();publish()};
+$("unlink").onclick=()=>{put("_token",null);status();toast("اتفصل الربط من هذا الجهاز")};
+$("retry").onclick=publish;
 function renderChips(){$("chips").replaceChildren(...["الكل",...cats].map(c=>{const b=el("button","chip"+(active===c?" active":""),c);b.onclick=()=>{active=c;renderChips();render()};return b}))}
 function render(){const q=$("search").value.trim().toLowerCase();const list=videos.filter(v=>(active==="الكل"||v.cat===active)&&(v.title+" "+v.cat).toLowerCase().includes(q));
 $("grid").replaceChildren(...list.map((v,i)=>{const c=el("button","card"),t=el("span","thumb"),b=el("span","body");c.style.animationDelay=Math.min(i,8)*60+"ms";t.append(thumb(v.id));b.append(el("span","tag",v.cat),el("span","title",v.title));c.append(t,b);c.onclick=()=>play(v);return c}));
@@ -97,14 +111,13 @@ function stop(){$("player").removeAttribute("src");$("playerbox").classList.remo
 function resetForm(){editing=null;$("form").reset();$("submit").textContent="إضافة الحلقة";$("cancel").hidden=true}
 function renderList(){$("total").textContent=videos.length+" حلقة";$("list").replaceChildren(...videos.map(v=>{const r=el("div","item"),ed=el("button","btn","تعديل"),del=el("button","btn","حذف");
 ed.onclick=()=>{editing=v;$("vtitle").value=v.title;$("vurl").value="https://youtu.be/"+v.id;$("vcat").value=v.cat;$("submit").textContent="حفظ التعديل";$("cancel").hidden=false;$("admin").scrollTo({top:0,behavior:"smooth"})};
-del.onclick=()=>{if(!del.dataset.sure){del.dataset.sure=1;del.textContent="تأكيد؟";del.classList.add("danger");setTimeout(()=>{delete del.dataset.sure;del.textContent="حذف";del.classList.remove("danger")},3000);return}videos=videos.filter(x=>x!==v);if(editing===v)resetForm();if(save())toast("اتحذفت الحلقة");renderList();render()};
+del.onclick=()=>{if(!del.dataset.sure){del.dataset.sure=1;del.textContent="تأكيد؟";del.classList.add("danger");setTimeout(()=>{delete del.dataset.sure;del.textContent="حذف";del.classList.remove("danger")},3000);return}videos=videos.filter(x=>x!==v);if(editing===v)resetForm();if(save()&&!get("_token"))toast("اتحذفت الحلقة");renderList();render()};
 r.append(thumb(v.id),el("b","",v.title),ed,del);return r}))}
-$("form").onsubmit=e=>{e.preventDefault();const title=$("vtitle").value.trim(),id=parseId($("vurl").value),cat=$("vcat").value;if(!title)return toast("اكتب عنوان الحلقة");if(!id)return toast("رابط YouTube غير صحيح");if(videos.some(v=>v.id===id&&v!==editing))return toast("الفيديو مضاف من قبل");const was=editing;if(was)Object.assign(was,{id,title,cat});else videos.unshift({id,title,cat});resetForm();if(save())toast(was?"اتحفظ التعديل":"اتضافت الحلقة");renderList();render()};
-$("export").onclick=()=>{const data=JSON.stringify({ver:Date.now(),videos}).replace(/</g,"\\u003c");const html=pristine.replace(/(<script type="application\/json" id="published">)[\s\S]*?(<\/script>)/,(m,a,b)=>a+data+b)+"";const a=el("a");a.href=URL.createObjectURL(new Blob([html],{type:"text/html"}));a.download="index.html";document.body.append(a);a.click();a.remove();toast("تم تجهيز ملف index.html")};
-let taps=0,tapTimer;$("logo").onclick=()=>{clearTimeout(tapTimer);if(++taps===4){taps=0;stop();resetForm();renderList();$("admin").showModal();return}tapTimer=setTimeout(()=>taps=0,900)};
+$("form").onsubmit=e=>{e.preventDefault();const title=$("vtitle").value.trim(),id=parseId($("vurl").value),cat=$("vcat").value;if(!title)return toast("اكتب عنوان الحلقة");if(!id)return toast("رابط YouTube غير صحيح");if(videos.some(v=>v.id===id&&v!==editing))return toast("الفيديو مضاف من قبل");const was=editing;if(was)Object.assign(was,{id,title,cat});else videos.unshift({id,title,cat});resetForm();if(save()&&!get("_token"))toast(was?"اتحفظ التعديل":"اتضافت الحلقة");renderList();render()};
+let taps=0,tapTimer;$("logo").onclick=async()=>{clearTimeout(tapTimer);if(++taps===4){taps=0;stop();resetForm();await syncing;await sync();status();renderList();$("admin").showModal();return}tapTimer=setTimeout(()=>taps=0,900)};
 $("close").onclick=()=>$("admin").close();$("cancel").onclick=resetForm;$("stop").onclick=stop;$("search").oninput=render;
 $("vcat").replaceChildren(...cats.map(c=>el("option","",c)));
-load();renderChips();render();
+load();renderChips();render();syncing=sync();
 </script>
 </body>
 </html>
